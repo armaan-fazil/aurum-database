@@ -1,0 +1,32 @@
+# Builds Aurum's shared market feed every 6 hours: one copy of the data for every Aurum user,
+# so warframe.market gets ~15,000 requests a day in total instead of ~3,700 per user per day.
+name: Market feed
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # every 6 hours at :17 (00:17, 06:17, 12:17, 18:17 UTC; not on the hour)
+  workflow_dispatch: {}
+permissions:
+  contents: write              # needed to update the market-feed release files
+concurrency:
+  group: market-feed
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download market stats (once, for everyone)
+        run: python tools/market_feed.py --platform pc --rps 2 --out out
+      - name: Publish to the market-feed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view market-feed >/dev/null 2>&1 || \
+            gh release create market-feed --title "Market feed (auto)" --notes "Daily warframe.market snapshot for Aurum. Updated automatically." --latest=false
+          # data files first, manifest last, so a client never sees a manifest for files that aren't there yet
+          gh release upload market-feed out/full.json.gz out/delta.json.gz --clobber
+          gh release upload market-feed out/manifest.json --clobber
